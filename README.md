@@ -1,5 +1,7 @@
 # Norn
 
+[![License](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
+
 Quick decisions about a text, with probabilities, on the CPU: yes/no questions, a choice among options, a level on a scale.
 Norn runs jevos, a small decision model (about 0.9 billion parameters), and answers in jev's wire format. It is meant as one
 decision service for Heimdall, Sarina and Icarus.
@@ -61,6 +63,6 @@ a rough idle with P0301 chooses ignition at 0.94.
 The Candle engine is correct but about six times slower than jev's binary on this laptop; llama.cpp's server answers the
 same requests about twice as fast as jev's binary. There is no service yet: `norn-bench` answers requests from a file.
 
-## License
+## Notices
 
-Mozilla Public License 2.0 (LICENSE). The parts ported from jev and Candle keep their MIT notices (NOTICE).
+The parts ported from jev and Candle keep their MIT notices (NOTICE).
