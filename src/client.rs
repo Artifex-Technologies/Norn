@@ -7,12 +7,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::Json;
+
 /// The longest answer line read: far more than the largest request can be answered with.
 const MAX_ANSWER: usize = 1024 * 1024;
 
-/// Sends the request to the service on `socket` and returns its answer line (an answer or an error object), waiting
-/// at most `patience` for it.
-pub fn ask(socket: &Path, request: &Value, patience: Duration) -> Result<Value, String> {
+/// Sends the request to the service on `socket`, as one line with its keys in the order written, and returns the
+/// answer line (an answer or an error object), waiting at most `patience` for it.
+pub fn ask(socket: &Path, request: &Json, patience: Duration) -> Result<Value, String> {
     let failed = |e: std::io::Error| format!("{}: {e}", socket.display());
     let mut stream = UnixStream::connect(socket).map_err(|e| {
         format!(
@@ -76,15 +78,17 @@ mod tests {
     #[test]
     fn a_request_goes_out_as_one_line_and_the_answer_line_comes_back() {
         let (socket, service) = once("line", b"{\"answers\": {}}\nmore", Duration::ZERO);
-        let request = serde_json::json!({"state": "two\nlines", "questions": {"q": {}}});
+        // written over several lines, and not in the order of its keys: sent as one line, in the order written
+        let request =
+            Json::parse(b"{\"state\": \"two\\nlines\",\n \"questions\": {\"q\": {\"criteria\": {\"b\": 1, \"a\": 2}}}}\n").unwrap();
         let got = ask(&socket, &request, Duration::from_secs(5)).expect("an answer");
         assert_eq!(got, serde_json::json!({"answers": {}}));
-        assert_eq!(service.join().unwrap(), "{\"questions\":{\"q\":{}},\"state\":\"two\\nlines\"}\n");
+        assert_eq!(service.join().unwrap(), "{\"state\":\"two\\nlines\",\"questions\":{\"q\":{\"criteria\":{\"b\":1,\"a\":2}}}}\n");
     }
 
     #[test]
     fn no_service_a_slow_one_and_a_wrong_answer_are_errors_that_say_so() {
-        let request = serde_json::json!({});
+        let request = Json::Object(vec![]);
         let nobody = std::env::temp_dir().join(format!("norn-client-{}-nobody.sock", std::process::id()));
         assert!(ask(&nobody, &request, Duration::from_secs(1)).unwrap_err().contains("nothing answers on"));
 

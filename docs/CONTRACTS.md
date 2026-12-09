@@ -29,7 +29,9 @@ Every caller keeps these rules:
   sent. A connection may carry several requests; a caller normally opens one per request. Blank lines are skipped. A
   connection on which no whole line arrives within 5 seconds is closed without an answer.
 - **One after another:** requests are answered in the order their connections were made, one at a time. A caller that
-  stops waiting does not stop its request: the next one waits until it is done. Each caller sets its own time limit.
+  stops waiting does not stop its request: the next one waits until it is done. Each caller sets its own time limit,
+  and closes its connection as soon as it has read its answer: a connection left open with nothing sent holds the
+  next caller for up to those 5 seconds.
 - **Who uses it:** Sarina is the first caller (which tool sets a message needs). The service is meant for Heimdall and
   Icarus as well.
 - **Where:** `src/serve.rs`, `src/paths.rs`, `packaging/norn.socket`, `packaging/norn.service`.
@@ -54,16 +56,24 @@ On the socket this is one line.
 | `state` | The text the questions are about. A string is read as it is (trimmed); any other JSON value is read as JSON. Required. |
 | `questions` | An object: a name of the caller's choosing for each question. Required, at least one. |
 | `questions.NAME.type` | `"noul"` (yes or no), `"choice"` (one of several options) or `"score"` (a level on a scale). `"noul"` when absent. |
-| `questions.NAME.instructions` | The question, in words. When absent or empty: "Is this true?", "Which option fits the evidence best?" or "Which level fits the evidence best?". |
+| `questions.NAME.instructions` | The question, in words. When absent or empty: "Does the evidence support a yes?", "Which option fits the evidence best?" or "Which level fits the evidence best?". |
 | `questions.NAME.criteria` | For a choice: an object, each option's key with its description (a string; null or empty for none). For a score: a list of the levels from lowest to highest. Not used for a yes/no. |
 | `model` | Accepted and ignored (jev's clients send it). |
 
-Other keys are ignored. Questions are asked in the order of their names, and a choice's options in the order of their
-keys (byte order), whatever order the request wrote them in; between two equally probable options the first in that
-order is the choice.
+Other keys are ignored.
+
+**The order a request is written in counts**, as it does for jev. A choice's options are asked in the order the
+request wrote them, and every one of its prompts lists them in that order; a `state` that is a JSON object is shown to
+the model with its keys in the order written. The same options in another order are another prompt, and the answers
+differ. Between two equally probable options the first as written is the choice. A caller that builds its request
+from a map that sorts or shuffles keys writes them in that order. A key written twice keeps its first place and its
+last value. An option's description or a level that is not a string is asked as JSON on one line with sorted keys.
+
+Where Norn's reading differs from jev's: `type` may be absent (jev requires it), `model` is not required, an empty
+`state` is accepted, and the limits are the ones below, not jev's.
 
 - **Who uses it:** every caller of the socket; `norn ask` and `norn bench`.
-- **Where:** `src/lib.rs` (`answer`, `plan`, `render_state`).
+- **Where:** `src/lib.rs` (`answer`, `plan`, `render_state`), `src/ordered.rs` (the reader that keeps the order).
 
 ## An answer
 
@@ -75,11 +85,12 @@ The answer to the request above (the numbers are an illustration, not a measurem
    "misfire": {"type": "noul", "noul": 0.97},
    "system":  {"type": "choice", "choice": "ignition",
                "probabilities": {"brakes": 0.04, "fuel": 0.06, "ignition": 0.9}, "confidence": 0.85},
-   "urgency": {"type": "score", "score": 1.6, "probabilities": [0.1, 0.3, 0.5, 0.1], "confidence": 0.4}},
+   "urgency": {"type": "score", "score": 1.6, "legend": {"0": "low", "1": "medium", "2": "high", "3": "critical"},
+               "probabilities": {"0": 0.1, "1": 0.3, "2": 0.5, "3": 0.1}, "confidence": 0.4}},
  "usage": {"input_tokens": 16, "output_tokens": 0}}
 ```
 
-On the socket this is one line.
+On the socket this is one line. Its keys come in no promised order: a caller reads them by name.
 
 | Key | What |
 | --- | --- |
@@ -87,14 +98,16 @@ On the socket this is one line.
 | `answers.NAME.type` | The question's type. |
 | `answers.NAME.noul` | A yes/no: P(yes), 0 to 1. |
 | `answers.NAME.choice` | A choice: the key of the most probable option. |
-| `answers.NAME.probabilities` | A choice: an object, each option's key with its probability (they sum to 1). A score: a list, the probability of each level in the order given (they sum to 1). |
+| `answers.NAME.probabilities` | A choice: an object, each option's key with its probability (they sum to 1). A score: an object, each level's number (`"0"` for the lowest) with its probability (they sum to 1). |
+| `answers.NAME.legend` | A score: an object, each level's number with the level as the request gave it. |
 | `answers.NAME.score` | A score: the expected level, counted from 0 for the lowest (1.6 is between the second and third level). |
 | `answers.NAME.confidence` | A choice or a score: 0 (no better than even) to 1 (certain). |
-| `usage.input_tokens` | The text's length in the model's tokens. |
+| `usage.input_tokens` | The text's length in the model's tokens (jev counts the questions' tokens too). |
 | `usage.output_tokens` | Always 0. |
 
-A choice is asked as one yes/no question per option, a score as one per level above the lowest; how their answers become
-the distribution and the confidence is jev's (`choose` and `rate` in `src/lib.rs`).
+These are jev's answer shapes, key for key; only `usage.input_tokens` counts differently, and `model` names the model
+Norn runs. A choice is asked as one yes/no question per option, a score as one per level above the lowest; how their
+answers become the distribution and the confidence is jev's (`choose` and `rate` in `src/lib.rs`).
 
 - **Who uses it:** every caller of the socket.
 - **Where:** `src/lib.rs` (`answer`, `choose`, `rate`).
@@ -132,6 +145,7 @@ A request that is not answered gets one line with one key:
 | `too_large` | A limit above is passed, or the model server finds the text too long for its context. | stays |
 | `no_model` | The model file is not there. The message names the path. Norn never downloads it. | not started |
 | `engine` | `llama-server` is not installed, did not start, ended, or answered something Norn cannot read; or Norn's environment is wrong (no `XDG_RUNTIME_DIR`, a bad `NORN_THREADS`). | stopped; the next request starts a new one |
+| `engine` | `llama-server` refused the request with an HTTP error of its own (the message carries its status and reason). | stays |
 | `timeout` | The model did not load within 120 seconds, or did not answer a request within 60. | stopped; the next request starts a new one |
 
 `message` is a sentence for a person or a log; callers act on `code` only, and treat every error as "no answer".

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use norn::llama_server::Config;
+use norn::Json;
 use serde_json::Value;
 
 /// The stand-in program, which cargo builds with the tests (`cargo test` builds the examples).
@@ -132,9 +133,17 @@ pub fn until(at_most: Duration, mut check: impl FnMut() -> bool) -> bool {
     }
 }
 
+/// A request from its text, its keys in the order written.
+pub fn request(text: &str) -> Json {
+    Json::parse(text.as_bytes()).expect("a request that is JSON")
+}
+
 /// The yes/no request the simple checks use.
-pub fn sky(question: &str) -> Value {
-    serde_json::json!({"state": "The sky is clear and blue today.", "questions": {"q": {"type": "noul", "instructions": question}}})
+pub fn sky(question: &str) -> Json {
+    request(
+        &serde_json::json!({"state": "The sky is clear and blue today.", "questions": {"q": {"type": "noul", "instructions": question}}})
+            .to_string(),
+    )
 }
 
 /// The stand-in's table for the simple checks.

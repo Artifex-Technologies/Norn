@@ -25,6 +25,8 @@ A request has a text (`state`) and named questions:
 - `score`: "this level or higher?" for each level above the lowest, made monotonic, a distribution over the levels, the
   expected level and a confidence.
 
+A request is read in the order it was written, as jev reads it: a choice's options are asked in that order.
+
 The prompt layout, the answer tokens ("0" and "1") and how yes/no answers become a choice or a score follow jev
 (see NOTICE). All the questions about one text share the start of their prompts, so the model reads the text once.
 
@@ -33,11 +35,11 @@ request and answer shapes, the limits, the errors and the rules for callers are 
 
 ## How it runs
 
-`norn` is one small Rust program (its only crates are `serde_json` and `libc`). The model runs in llama.cpp's
-`llama-server` (the package `llama-cpp`), which Norn starts when a request needs it: on the CPU only, offline, on a Unix
-socket in a folder only my account can enter. Each answer is limited to "0" or "1" by a grammar, and P(yes) is read from
-the probabilities the server returns for those two tokens. After a minute without a request Norn stops the server, so
-nothing stays in memory.
+`norn` is one small Rust program (its only crates are `serde_json`, the `serde_core` it is built on, and `libc`). The
+model runs in llama.cpp's `llama-server` (the package `llama-cpp`), which Norn starts when a request needs it: on the
+CPU only, offline, on a Unix socket in a folder only my account can enter. Each answer is limited to "0" or "1" by a
+grammar, and P(yes) is read from the probabilities the server returns for those two tokens. After a minute without a
+request Norn stops the server, so nothing stays in memory.
 
 The model is `jevos-v4-q8_0.gguf` (about 0.9 GB) from [feder-cr/jev](https://huggingface.co/feder-cr/jev). It is never
 part of this repository and Norn never downloads it: `norn fetch` prints the address, the publisher's SHA-256, where
@@ -93,6 +95,8 @@ Candle was correct but 13 times slower than llama.cpp's server, so it left the t
 Answers against jev's binary on 50 fixed requests (yes/no, choices, scores; the largest difference in each request's
 probabilities): median 0.003, 90th percentile 0.019, 45 of 50 within 0.02, the largest 0.078 (a choice of four). The two
 8-bit formats (OpenVINO INT8 and GGUF q8_0) round differently. Candle and llama.cpp gave the same answers on the same GGUF.
+When this was measured Norn asked a choice's options in the order of their names; jev asks them as the request wrote
+them, and so does Norn now, so a choice written in another order was not the same prompt in the two.
 
 Simple checks: "The sky is clear and blue today." gives P(yes) 0.99 for "Is the sky blue?" and 0.03 for "Is it raining?";
 a rough idle with P0301 chooses ignition at 0.94.

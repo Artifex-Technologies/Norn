@@ -6,7 +6,7 @@ mod common;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::time::{Duration, Instant};
 
-use common::{running, sky, sky_script, until, Home};
+use common::{request, running, sky, sky_script, until, Home};
 use norn::llama_server::LlamaServer;
 use norn::{answer, bench, Code, Engine};
 use serde_json::{json, Value};
@@ -31,6 +31,8 @@ fn a_request_is_answered_in_one_call_by_a_server_started_for_it() {
     assert_eq!(got["answers"]["team"]["choice"], "shipping");
     assert!((got["answers"]["team"]["probabilities"]["shipping"].as_f64().unwrap() - 0.8).abs() < 1e-9);
     assert!((got["answers"]["anger"]["score"].as_f64().unwrap() - 1.5).abs() < 1e-9);
+    assert_eq!(got["answers"]["anger"]["legend"], json!({"0": "calm", "1": "annoyed", "2": "angry", "3": "furious"}));
+    assert!((got["answers"]["anger"]["probabilities"]["1"].as_f64().unwrap() - 0.4).abs() < 1e-9);
     assert_eq!(got["usage"]["input_tokens"], 149); // the stand-in counts words, the real model 177 tokens
 
     // one start; one call for the seven prompts; each prompt the text and then its question, without a start token
@@ -43,6 +45,12 @@ fn a_request_is_answered_in_one_call_by_a_server_started_for_it() {
     let text = prompts[0].split("\n\nQuestion: ").next().unwrap();
     assert!(text.starts_with("<evidence>\nCustomer message") && text.ends_with("</evidence>"));
     assert!(prompts.iter().all(|p| p.starts_with(text) && p.ends_with("\nAnswer:")));
+    // in the order the request has them: the yes/no question, the choice's three options, the score's three levels
+    assert!(
+        prompts[0].contains("get a refund for the mouse?")
+            && prompts[2].ends_with("\nCandidate: shipping: deliveries, missing parcels, tracking\nAnswer:")
+    );
+    assert!(prompts[6].ends_with("\nLevel: furious\nAnswer:"));
     assert_eq!(call["grammar"], "root ::= \"0\" | \"1\"");
     assert_eq!((&call["n_predict"], &call["cache_prompt"], &call["stream"]), (&json!(1), &json!(true), &json!(false)));
     assert_eq!((&call["post_sampling_probs"], &call["n_probs"], &call["top_k"]), (&json!(true), &json!(40), &json!(40)));
@@ -195,8 +203,7 @@ fn an_answer_norn_cannot_read_is_an_error_and_the_server_is_not_kept() {
     for fault in ["not_json", "no_probabilities", "one_result_short", "bad_probability", "garbage_http", "half_answer"] {
         let home = Home::new(fault, json!({"fault": fault}));
         let mut engine = LlamaServer::new(home.config());
-        let request = json!({"state": "x", "questions": {"a": {}, "b": {}}});
-        let e = answer(&mut engine, &request).expect_err(fault);
+        let e = answer(&mut engine, &request(r#"{"state": "x", "questions": {"a": {}, "b": {}}}"#)).expect_err(fault);
         assert_eq!(e.code, Code::Engine, "{fault}: {}", e.message);
         assert!(e.message.ends_with("it was stopped"), "{fault}: {}", e.message);
         assert!(!running(home.pids()[0]) && home.engine_folders().is_empty(), "{fault}: the server stayed");
@@ -243,11 +250,13 @@ fn a_request_the_server_refuses_is_an_error_and_the_server_stays() {
 
 #[test]
 fn the_other_shapes_a_server_may_answer_in_are_read_the_same() {
-    let request = json!({"state": "x", "questions": {
-        "a": {"instructions": "first?"}, "b": {"instructions": "second?"}, "c": {"instructions": "third?"}}});
+    let asked = |state: &str| {
+        let questions = r#"{"a": {"instructions": "first?"}, "b": {"instructions": "second?"}, "c": {"instructions": "third?"}}"#;
+        request(&format!(r#"{{"state": "{state}", "questions": {questions}}}"#))
+    };
     for shape in ["chunked", "logprobs", "shuffled", "crowded"] {
         let home = Home::new(shape, json!({"fault": shape, "yes": [["first?", 0.9], ["second?", 0.25], ["third?", 0.6]]}));
-        let got = answer(&mut LlamaServer::new(home.config()), &request).unwrap_or_else(|e| panic!("{shape}: {e}"));
+        let got = answer(&mut LlamaServer::new(home.config()), &asked("x")).unwrap_or_else(|e| panic!("{shape}: {e}"));
         for (name, want) in [("a", 0.9), ("b", 0.25), ("c", 0.6)] {
             let p = got["answers"][name]["noul"].as_f64().unwrap();
             assert!((p - want).abs() < 1e-9, "{shape}: {name} is {p}");
@@ -262,7 +271,9 @@ fn a_chunked_answer_may_be_cut_inside_a_character() {
     let mut engine = LlamaServer::new(home.config());
     for padding in 0..4 {
         let state = format!("{}{}", "p".repeat(padding), "\u{20ac}\u{fc}".repeat(400));
-        let asked = json!({"state": state, "questions": {"a": {"instructions": "first?"}, "b": {"instructions": "second?"}, "c": {}}});
+        let asked = request(
+            &json!({"state": state, "questions": {"a": {"instructions": "first?"}, "b": {"instructions": "second?"}, "c": {}}}).to_string(),
+        );
         let got = answer(&mut engine, &asked).unwrap_or_else(|e| panic!("padding {padding}: {e}"));
         assert!((got["answers"]["a"]["noul"].as_f64().unwrap() - 0.9).abs() < 1e-9);
         let sent = &home.bodies("/completion")[padding]["prompt"][0];

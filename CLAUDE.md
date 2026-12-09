@@ -39,8 +39,9 @@ and `cargo audit`.
   that says so, the scrubbed environment, and the 0700 folder. Norn never downloads anything, the model included.
 - **Norn gives probabilities, never permissions.** Nothing here may decide for a caller.
 - **Nothing resident:** the model server stops when idle, and ends with Norn however Norn ends.
-- **Few crates, pinned exactly** (`=x.y.z`): `serde_json` and `libc` today. A new one needs a real reason. No HTTP crate:
-  `src/http.rs` is the client.
+- **Few crates, pinned exactly** (`=x.y.z`): `serde_json`, `serde_core` (the crate serde_json is built on, named for
+  the reader in `src/ordered.rs`; nothing more is compiled for it) and `libc` today. A new one needs a real reason. No
+  HTTP crate: `src/http.rs` is the client.
 - **Errors are values** (`Error` with a `Code`); what a client or the model server sends is never trusted to be well
   formed. Test what you add, with the failure and hostile-input cases.
 - **Public docs** say what is built and how to use and test it; no plans, no to-do lists.
@@ -60,10 +61,11 @@ docs/plans/BACKLOG.md and docs/plans/LOG.md (private; ask the owner).
 ## 6. Know-how
 
 - **Layout:** `src/lib.rs` (the wire format, the limits, the prompt layout, the maths from yes/no probabilities to a
-  choice or a score: no engine), `src/engine.rs` (the `Engine` trait, `Error`, the `Scripted` stand-in engine),
-  `src/llama_server.rs` (the real engine: the child process and what it is asked), `src/http.rs` (the HTTP/1.1 client
-  over a Unix socket), `src/serve.rs` (the socket service), `src/client.rs` and `src/bench.rs` (for `ask` and `bench`),
-  `src/paths.rs` (the socket, the model, the folder checks), `src/main.rs` (the commands), `packaging/` (the user units).
+  choice or a score: no engine), `src/ordered.rs` (`Json`, a request as it was written), `src/engine.rs` (the `Engine`
+  trait, `Error`, the `Scripted` stand-in engine), `src/llama_server.rs` (the real engine: the child process and what
+  it is asked), `src/http.rs` (the HTTP/1.1 client over a Unix socket), `src/serve.rs` (the socket service),
+  `src/client.rs` and `src/bench.rs` (for `ask` and `bench`), `src/paths.rs` (the socket, the model, the folder
+  checks), `src/main.rs` (the commands), `packaging/` (the user units).
 - **Two stand-ins:** `Scripted` replaces the engine inside the process (unit tests); the stand-in server replaces
   `llama-server` as a program (its script is the file given as the model; it logs what it saw to `MODEL.log`). Add a
   way to go wrong to its `Fault` list when the engine learns to handle one.
@@ -72,7 +74,8 @@ docs/plans/BACKLOG.md and docs/plans/LOG.md (private; ask the owner).
 - **Probabilities:** P(yes) is the probability of the token "1" against "0" among the candidates `llama-server` returns
   for the answer token. The sampling settings in `yes_probabilities` keep those two numbers as the model gives them;
   change them only with a comparison against recorded answers (`norn bench --requests --answers`).
-- **Order matters:** questions and a choice's options are asked in the order of their keys (byte order), not the order
-  a request wrote them in. The options' order is part of the prompt, so changing it changes answers: only with a
-  comparison against recorded answers.
+- **Order matters:** a choice's options are asked, and a JSON text is shown, in the order the request wrote them, as
+  jev does; both are part of the prompt, so another order gives other answers. A request is therefore read into `Json`
+  (`src/ordered.rs`), never into `serde_json::Value`, which sorts keys; `json!` sorts too, so a test about order writes
+  its request as text. Answers are built as `Value`: their key order is promised to nobody.
 - **The model is not in the repository and not needed for the tests.** With it: `norn ask --direct` and `norn bench`.

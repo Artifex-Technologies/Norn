@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use norn::llama_server::LlamaServer;
 use norn::serve::{Options, Socket};
-use norn::{bench, client, paths};
+use norn::{bench, client, paths, Json};
 use serde_json::Value;
 
 const USAGE: &str = "usage:
@@ -155,7 +155,7 @@ impl Target {
     }
 
     /// The answer line's object: an answer, or an error object.
-    fn send(&mut self, request: &Value) -> Result<Value, Failed> {
+    fn send(&mut self, request: &Json) -> Result<Value, Failed> {
         match self {
             Target::Service(socket) => client::ask(socket, request, PATIENCE).map_err(Failed::Run),
             Target::Direct(engine) => Ok(norn::answer(engine.as_mut(), request).unwrap_or_else(|e| e.to_json())),
@@ -178,14 +178,14 @@ fn ask(mut args: Args) -> Result<bool, Failed> {
         Some(file) => std::fs::read_to_string(file).map_err(|e| Failed::Run(format!("{file}: {e}")))?,
         None => std::io::read_to_string(std::io::stdin().lock()).map_err(|e| Failed::Run(format!("standard input: {e}")))?,
     };
-    let request: Value = serde_json::from_str(&text).map_err(|_| Failed::Run("the request is not JSON".to_string()))?;
+    let request = Json::parse(text.as_bytes()).ok_or_else(|| Failed::Run("the request is not JSON".to_string()))?;
     let answer = target.send(&request)?;
     println!("{answer}");
     Ok(answer.get("error").is_none())
 }
 
 /// One request timed; an error object is a failure here.
-fn timed(target: &mut Target, request: &Value) -> Result<(Value, f64), Failed> {
+fn timed(target: &mut Target, request: &Json) -> Result<(Value, f64), Failed> {
     let started = Instant::now();
     let answer = target.send(request)?;
     let ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -229,13 +229,14 @@ fn run_bench(mut args: Args) -> Result<bool, Failed> {
         return Ok(true);
     };
 
-    let lines = |file: &str| -> Result<Vec<Value>, Failed> {
+    // a file's lines, each read as JSON: requests in the order they were written, answers as they are
+    fn lines<T>(file: &str, read: impl Fn(&str) -> Option<T>) -> Result<Vec<T>, Failed> {
         let text = std::fs::read_to_string(file).map_err(|e| Failed::Run(format!("{file}: {e}")))?;
-        let parsed: Result<Vec<Value>, _> = text.lines().filter(|l| !l.trim().is_empty()).map(serde_json::from_str).collect();
-        parsed.map_err(|e| Failed::Run(format!("{file}: not one JSON object per line ({e})")))
-    };
-    let requests = lines(&requests)?;
-    let recorded = answers.as_deref().map(lines).transpose()?;
+        let parsed: Option<Vec<T>> = text.lines().filter(|l| !l.trim().is_empty()).map(read).collect();
+        parsed.ok_or_else(|| Failed::Run(format!("{file}: not one JSON object per line")))
+    }
+    let requests = lines(&requests, |line| Json::parse(line.as_bytes()))?;
+    let recorded = answers.as_deref().map(|file| lines(file, |line| serde_json::from_str::<Value>(line).ok())).transpose()?;
     if recorded.as_ref().is_some_and(|recorded| recorded.len() != requests.len()) {
         return Err(Failed::Run("the answers file does not have one line per request".to_string()));
     }

@@ -144,7 +144,8 @@ fn ask_direct_answers_with_a_server_of_its_own_and_leaves_nothing_running() {
 
     // a request written over several lines, from a file
     let file = home.root.join("request.json");
-    std::fs::write(&file, serde_json::to_string_pretty(&sky("Is it raining?")).unwrap()).unwrap();
+    let pretty = "{\n  \"state\": \"The sky is clear and blue today.\",\n  \"questions\": {\n    \"q\": {\"instructions\": \"Is it raining?\"}\n  }\n}\n";
+    std::fs::write(&file, pretty).unwrap();
     let output = run(norn(&home).args(["ask", "--direct", "--file"]).arg(&file), "");
     assert_eq!(line(&output)["answers"]["q"]["noul"], 0.03);
 }
@@ -282,6 +283,63 @@ fn started_for_its_socket_the_service_ends_itself_when_idle() {
     assert!(!inherited.contains(&json!(format!("socket:[{inode}]"))), "the model server inherited the service's socket: {inherited:?}");
 }
 
+#[test]
+fn a_request_keeps_the_order_it_was_written_in_from_ask_to_the_model_server() {
+    let home = Home::new("order", json!({"yes": [["Candidate: zebra", 0.2], ["Candidate: apple", 0.7], ["Candidate: Mango", 0.1]]}));
+    let socket = home.norn_dir().join("norn.sock");
+    let _service = Started(norn(&home).args(["serve", "--idle", "5"]).stderr(Stdio::null()).spawn().expect("norn serve"));
+    assert!(until(Duration::from_secs(10), || socket.exists()), "no socket");
+    // over several lines, with neither the questions, the options nor the text's keys in the order of their names
+    let request = "{\"state\": {\"when\": \"now\", \"alert\": 7},\n \"questions\": {\n  \"which\": {\"type\": \"choice\", \
+                   \"criteria\": {\"zebra\": \"striped\", \"apple\": null, \"Mango\": \"\"}},\n  \"sure\": {}}}\n";
+    for direct in [false, true] {
+        let mut command = norn(&home);
+        command.arg("ask").args(direct.then_some("--direct"));
+        let output = run(&mut command, request);
+        assert!(output.status.success(), "{}", err(&output));
+        let answer = line(&output);
+        assert_eq!(answer["answers"]["which"]["choice"], "apple");
+        assert!((answer["answers"]["which"]["probabilities"]["zebra"].as_f64().unwrap() - 0.2).abs() < 1e-9);
+    }
+    // what the model server was asked, through the service and directly: the same prompts, in the order written
+    let calls = home.bodies("/completion");
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["prompt"], calls[1]["prompt"]);
+    let prompts: Vec<&str> = calls[0]["prompt"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect();
+    assert_eq!(prompts.len(), 4);
+    let text = "<evidence>\n{\n \"when\": \"now\",\n \"alert\": 7\n}\n</evidence>";
+    assert_eq!(
+        prompts[0],
+        format!(
+            "{text}\n\nQuestion: Which option fits the evidence best?\nCandidates:\n- zebra: striped\n- apple\n- Mango\nAmong the \
+             candidates, is it this one?\nCandidate: zebra: striped\nAnswer:"
+        )
+    );
+    assert!(prompts[1].ends_with("\nCandidate: apple\nAnswer:") && prompts[2].ends_with("\nCandidate: Mango\nAnswer:"));
+    assert_eq!(prompts[3], format!("{text}\n\nQuestion: Does the evidence support a yes?\nAnswer:"));
+}
+
+#[test]
+fn bench_compares_a_score_with_one_recorded_in_jevs_shape_or_as_a_list() {
+    let home = Home::new("scores", json!({"yes": [["Level: warm", 0.8], ["Level: hot", 0.3]]}));
+    let request = r#"{"state": "x", "questions": {"heat": {"type": "score", "criteria": ["cold", "warm", "hot"]}}}"#;
+    let requests = home.root.join("requests.jsonl");
+    std::fs::write(&requests, format!("{request}\n{request}\n{request}\n")).unwrap();
+    // Norn answers 0.2, 0.5, 0.3; the recorded answers: jev's own line, the earlier program's list, and jev's shape 0.05 off
+    let jevs = r#"{"model":"jev-latest","answers":{"heat":{"type":"score","score":1.1,"legend":{"0":"cold","1":"warm","2":"hot"},"probabilities":{"0":0.2,"1":0.5,"2":0.3},"confidence":0.4}},"usage":{"input_tokens":9,"output_tokens":0}}"#;
+    let list = r#"{"ms": 12.5, "response": {"answers": {"heat": {"type": "score", "score": 1.1, "probabilities": [0.2, 0.5, 0.3], "confidence": 0.4}}}}"#;
+    let off = r#"{"answers":{"heat":{"type":"score","probabilities":{"0":0.25,"1":0.45,"2":0.3}}}}"#;
+    let answers = home.root.join("answers.jsonl");
+    std::fs::write(&answers, format!("{jevs}\n{list}\n{off}\n")).unwrap();
+    let output = run(norn(&home).args(["bench", "--direct", "--requests"]).arg(&requests).arg("--answers").arg(&answers), "");
+    assert!(output.status.success(), "{} {}", out(&output), err(&output));
+    let text = out(&output);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[1].ends_with("largest difference 0.0000") && lines[2].ends_with("largest difference 0.0000"), "{text}");
+    assert!(lines[3].ends_with("largest difference 0.0500"), "{text}");
+    assert!(lines[5].ends_with("; 2 of 3 within 0.02"), "{text}");
+}
+
 /// The inode of an open socket, as /proc names it.
 trait FdMetadata {
     fn as_fd_metadata(&self) -> std::fs::Metadata;
@@ -313,12 +371,13 @@ fn bench_times_the_latency_case_and_compares_a_file_of_requests_with_recorded_an
     // three requests; the recorded answers differ by 0, by 0.01 and by 0.04
     let requests = [sky("Is the sky blue?"), sky("Is it raining?"), sky("Is it cold?")];
     let recorded = [0.99, 0.04, 0.54].map(|p| json!({"answers": {"q": {"type": "noul", "noul": p}}}));
-    let write = |name: &str, lines: &[Value]| {
+    let write = |name: &str, lines: &[String]| {
         let path = home.root.join(name);
         std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
         path
     };
-    let (requests_file, answers_file) = (write("requests.jsonl", &requests), write("answers.jsonl", &recorded));
+    let recorded = recorded.map(|answer| answer.to_string());
+    let (requests_file, answers_file) = (write("requests.jsonl", &requests.map(|r| r.to_string())), write("answers.jsonl", &recorded));
     let output = run(norn(&home).args(["bench", "--direct", "--requests"]).arg(&requests_file).arg("--answers").arg(&answers_file), "");
     assert!(output.status.success(), "{}", err(&output));
     let text = out(&output);
@@ -332,7 +391,7 @@ fn bench_times_the_latency_case_and_compares_a_file_of_requests_with_recorded_an
     // without recorded answers: the times alone; with answers of another shape or count: said, and the end is 1
     let output = run(norn(&home).args(["bench", "--direct", "--requests"]).arg(&requests_file), "");
     assert!(output.status.success() && out(&output).lines().count() == 5 && !out(&output).contains("difference"));
-    let other = write("other.jsonl", &[recorded[0].clone(), json!({"answers": {}}), recorded[2].clone()]);
+    let other = write("other.jsonl", &[recorded[0].clone(), json!({"answers": {}}).to_string(), recorded[2].clone()]);
     let output = run(norn(&home).args(["bench", "--direct", "--requests"]).arg(&requests_file).arg("--answers").arg(&other), "");
     assert_eq!(output.status.code(), Some(1));
     assert!(out(&output).contains("2: ") && out(&output).contains("the recorded answer has another shape"));

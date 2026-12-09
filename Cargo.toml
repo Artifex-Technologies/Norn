@@ -8,6 +8,9 @@ description = "Norn: quick yes/no, choice and score decisions about a text, with
 [dependencies]
 # the wire format (requests and answers are JSON), and what llama-server says
 serde_json = "=1.0.157"
+# a request is read in the order it was written (src/ordered.rs), which serde_json's own value does not keep. This is
+# the crate serde_json is built on, already compiled for it: its reader's traits, nothing more
+serde_core = { version = "=1.0.230", default-features = false, features = ["std"] }
 # three calls std has no safe form of: the model server ends with Norn (prctl), waiting for a connection with an idle
 # deadline (poll), and this account's id for the folder checks (geteuid)
 libc = { version = "=0.2.186", default-features = false }
