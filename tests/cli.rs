@@ -31,7 +31,9 @@ fn norn(home: &Home) -> Command {
 /// Runs a command to its end with `input` on its standard input.
 fn run(command: &mut Command, input: &str) -> Output {
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("norn");
-    child.stdin.take().unwrap().write_all(input.as_bytes()).expect("the input");
+    // a program that ends before it has read its input (a wrong command line, a missing variable) closes the pipe
+    // under the write: that is its answer, which the test then looks at, not a failure of the test
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     child.wait_with_output().expect("norn's end")
 }
 

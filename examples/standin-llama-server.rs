@@ -151,13 +151,16 @@ fn main() {
         let head = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nConnection: close\r\n");
         let _ = match fault {
             Fault::GarbageHttp if target == "/completion" => stream.write_all(b"\x00\x01 this is not HTTP\r\n\r\n"),
+            // bodies are cut by bytes: a text that is not ASCII may be cut inside a character, as a real server's chunks may
             Fault::HalfAnswer if target == "/completion" => {
-                stream.write_all(format!("{head}Content-Length: {}\r\n\r\n{}", body.len(), &body[..body.len() / 2]).as_bytes())
+                let half = &body.as_bytes()[..body.len() / 2];
+                stream.write_all(&[format!("{head}Content-Length: {}\r\n\r\n", body.len()).as_bytes(), half].concat())
             }
             Fault::Chunked => {
-                let (first, rest) = body.split_at(body.len() / 2);
-                let chunks = format!("{:x}\r\n{first}\r\n{:x}\r\n{rest}\r\n0\r\n\r\n", first.len(), rest.len());
-                stream.write_all(format!("{head}Transfer-Encoding: chunked\r\n\r\n{chunks}").as_bytes())
+                let (first, rest) = body.as_bytes().split_at(body.len() / 2);
+                let sized = |part: &[u8]| [format!("{:x}\r\n", part.len()).as_bytes(), part, b"\r\n"].concat();
+                let head = format!("{head}Transfer-Encoding: chunked\r\n\r\n");
+                stream.write_all(&[head.as_bytes(), &sized(first), &sized(rest), b"0\r\n\r\n"].concat())
             }
             _ => stream.write_all(format!("{head}Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes()),
         };

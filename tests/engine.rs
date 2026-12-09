@@ -256,6 +256,22 @@ fn the_other_shapes_a_server_may_answer_in_are_read_the_same() {
 }
 
 #[test]
+fn a_chunked_answer_may_be_cut_inside_a_character() {
+    // a text that is not ASCII, echoed in chunks that end inside a character (each length moves the cut by a byte or two)
+    let home = Home::new("chunked-text", json!({"fault": "chunked", "yes": [["first?", 0.9]]}));
+    let mut engine = LlamaServer::new(home.config());
+    for padding in 0..4 {
+        let state = format!("{}{}", "p".repeat(padding), "\u{20ac}\u{fc}".repeat(400));
+        let asked = json!({"state": state, "questions": {"a": {"instructions": "first?"}, "b": {"instructions": "second?"}, "c": {}}});
+        let got = answer(&mut engine, &asked).unwrap_or_else(|e| panic!("padding {padding}: {e}"));
+        assert!((got["answers"]["a"]["noul"].as_f64().unwrap() - 0.9).abs() < 1e-9);
+        let sent = &home.bodies("/completion")[padding]["prompt"][0];
+        assert!(sent.as_str().unwrap().starts_with(&format!("<evidence>\n{state}\n</evidence>")), "the text arrived changed");
+    }
+    assert_eq!(home.starts().len(), 1, "the stand-in ended on a text that is not ASCII");
+}
+
+#[test]
 fn folders_left_by_a_norn_that_is_gone_are_removed_at_the_next_start() {
     let home = Home::new("sweep", sky_script());
     std::fs::create_dir_all(home.norn_dir().join("engine.999999999.0")).unwrap(); // no such process
