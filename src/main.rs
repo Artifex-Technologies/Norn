@@ -2,7 +2,8 @@
 //! - `norn serve`: the service on its Unix socket (docs/CONTRACTS.md);
 //! - `norn ask`: one request answered, through the service or with a model server of its own (`--direct`);
 //! - `norn bench`: the latency case, or a file of requests compared with recorded answers;
-//! - `norn fetch`: where the model is and the command that fetches it. Norn itself downloads nothing.
+//! - `norn fetch`: where the model is, its checksum, and the commands that fetch and check it. Norn itself downloads
+//!   nothing.
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -22,7 +23,7 @@ const USAGE: &str = "usage:
       the latency case, N timed runs (20) after 3 warm-ups; or each request of FILE (one per line) timed once and
       compared with the recorded answer on the same line of the answers file
   norn fetch
-      prints where the model is published, where it goes, and the command that fetches it
+      prints where the model is published, its checksum, where it goes, and the commands that fetch and check it
   norn version
 
 environment: NORN_MODEL (the GGUF; else ~/.local/share/norn/models/jevos-v4-q8_0.gguf), NORN_LLAMA_SERVER
@@ -276,11 +277,7 @@ fn quoted(text: &str) -> String {
 fn fetch() -> bool {
     println!("model:    {} ({} bytes; MIT, by Federico Elia and Loris Salsi)", paths::MODEL_FILE, paths::MODEL_BYTES);
     println!("address:  {}", paths::MODEL_URL);
-    if paths::MODEL_SHA256.is_empty() {
-        println!("sha256:   none recorded in this version of Norn; the publisher lists its own at {}", paths::MODEL_CHECKSUMS);
-    } else {
-        println!("sha256:   {}", paths::MODEL_SHA256);
-    }
+    println!("sha256:   {} (the publisher's list: {})", paths::MODEL_SHA256, paths::MODEL_CHECKSUMS);
     let place = match paths::model() {
         Ok(place) => place,
         Err(why) => {
@@ -294,7 +291,7 @@ fn fetch() -> bool {
         _ => "not there".to_string(),
     };
     println!("goes to:  {} ({there})", place.display());
-    println!("\nNorn downloads nothing itself. To fetch the model:");
+    println!("\nNorn downloads nothing itself. To fetch the model and check it:");
     let folder = place.parent().unwrap_or(Path::new("."));
     println!(
         "  mkdir -p {} && curl --fail --location --continue-at - --output {} {}",
@@ -302,8 +299,6 @@ fn fetch() -> bool {
         quoted(&place.to_string_lossy()),
         quoted(paths::MODEL_URL)
     );
-    if !paths::MODEL_SHA256.is_empty() {
-        println!("  echo {} | sha256sum --check", quoted(&format!("{}  {}", paths::MODEL_SHA256, place.display())));
-    }
+    println!("  echo {} | sha256sum --check", quoted(&format!("{}  {}", paths::MODEL_SHA256, place.display())));
     true
 }

@@ -153,9 +153,10 @@ A request that is not answered gets one line with one key:
 ## The model, the programs and the environment
 
 - **What:**
-  - The model is `$NORN_MODEL`, else `~/.local/share/norn/models/jevos-v4-q8_0.gguf` (942,872,288 bytes, from
-    `https://huggingface.co/feder-cr/jev`). Whoever installs Norn puts it there; `norn fetch` prints the address and the
-    command.
+  - The model is `$NORN_MODEL`, else `~/.local/share/norn/models/jevos-v4-q8_0.gguf` (942,872,288 bytes, SHA-256
+    `7fbb74c20533447d9d01a6642315badf112229551eb48192ff7047e64e5cc76c`, from `https://huggingface.co/feder-cr/jev`).
+    Whoever installs Norn puts it there; `norn fetch` prints the address, the checksum, and the commands that fetch
+    the file and check it.
   - The model server is `/usr/bin/llama-server` of the package `llama-cpp` (`NORN_LLAMA_SERVER` names another). Norn
     starts it on the CPU only, offline, on a Unix socket in `$XDG_RUNTIME_DIR/norn/engine.PID.N/` (mode 0700), and
     passes it no `LLAMA_*` or `HF_*` variable.

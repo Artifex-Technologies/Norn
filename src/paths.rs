@@ -9,9 +9,10 @@ pub const MODEL_FILE: &str = "jevos-v4-q8_0.gguf";
 pub const MODEL_URL: &str = "https://huggingface.co/feder-cr/jev/resolve/main/jevos-v4-q8_0.gguf";
 /// The published file's size, in bytes.
 pub const MODEL_BYTES: u64 = 942_872_288;
-/// The model's SHA-256 as measured from a fetched file; empty while none is recorded in this version.
-pub const MODEL_SHA256: &str = "";
-/// Where the publisher lists the checksums of the model's files.
+/// The published file's SHA-256, as its publisher lists it: SHA256SUMS.txt of the release below and the file listing
+/// at the model's address agree on it.
+pub const MODEL_SHA256: &str = "7fbb74c20533447d9d01a6642315badf112229551eb48192ff7047e64e5cc76c";
+/// The publisher's release, with its list of checksums.
 pub const MODEL_CHECKSUMS: &str = "https://github.com/feder-cr/jev/releases/tag/jevos-v4";
 
 /// The longest path a Unix socket may have here (the kernel's limit is 108 bytes with the final zero).

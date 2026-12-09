@@ -94,13 +94,20 @@ fn fetch_prints_where_the_model_is_and_fetches_nothing() {
     assert!(text.contains("address:  https://huggingface.co/feder-cr/jev/resolve/main/jevos-v4-q8_0.gguf\n"), "{text}");
     assert!(text.contains("model:    jevos-v4-q8_0.gguf (942872288 bytes;"), "{text}");
     assert!(text.contains(&format!("goes to:  {} (not there)\n", place.display())), "{text}");
-    assert!(text.contains("sha256:   none recorded in this version of Norn"), "{text}");
-    let command = format!(
-        "  mkdir -p '{}' && curl --fail --location --continue-at - --output '{}' 'https://huggingface.co/feder-cr/jev/resolve/main/jevos-v4-q8_0.gguf'\n",
+    let sum = "7fbb74c20533447d9d01a6642315badf112229551eb48192ff7047e64e5cc76c";
+    assert!(
+        text.contains(&format!("sha256:   {sum} (the publisher's list: https://github.com/feder-cr/jev/releases/tag/jevos-v4)\n")),
+        "{text}"
+    );
+    // the two commands: the fetch, and the check of what was fetched (the line sha256sum reads: sum, two spaces, path)
+    let commands = format!(
+        "  mkdir -p '{}' && curl --fail --location --continue-at - --output '{}' 'https://huggingface.co/feder-cr/jev/resolve/main/jevos-v4-q8_0.gguf'\n  \
+         echo '{sum}  {}' | sha256sum --check\n",
         place.parent().unwrap().display(),
+        place.display(),
         place.display()
     );
-    assert!(text.ends_with(&command), "{text}");
+    assert!(text.ends_with(&commands), "{text}");
     assert!(!place.parent().unwrap().exists(), "fetch made the model's folder");
 
     // a file that is there with another size is said to be
@@ -109,6 +116,7 @@ fn fetch_prints_where_the_model_is_and_fetches_nothing() {
     // a path with a quote in it stays one word for the shell
     let text = out(&run(norn(&home).arg("fetch").env("NORN_MODEL", "/models/it's here/m.gguf"), ""));
     assert!(text.contains("mkdir -p '/models/it'\\''s here' && curl"), "{text}");
+    assert!(text.ends_with("  /models/it'\\''s here/m.gguf' | sha256sum --check\n"), "{text}");
     assert!(home.log().is_empty());
 }
 

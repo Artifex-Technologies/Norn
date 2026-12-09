@@ -40,11 +40,11 @@ the probabilities the server returns for those two tokens. After a minute withou
 nothing stays in memory.
 
 The model is `jevos-v4-q8_0.gguf` (about 0.9 GB) from [feder-cr/jev](https://huggingface.co/feder-cr/jev). It is never
-part of this repository and Norn never downloads it: `norn fetch` prints the address, where the file goes
-(`~/.local/share/norn/models/`, or `$NORN_MODEL`) and the `curl` command.
+part of this repository and Norn never downloads it: `norn fetch` prints the address, the publisher's SHA-256, where
+the file goes (`~/.local/share/norn/models/`, or `$NORN_MODEL`), and the `curl` and `sha256sum` commands.
 
 ```sh
-norn fetch                                   # where the model is and the command that fetches it
+norn fetch                                   # where the model is, its checksum, the commands that fetch and check it
 norn serve                                   # the service on $XDG_RUNTIME_DIR/norn/norn.sock (--socket PATH, --idle SECONDS)
 echo '{"state": "The sky is clear and blue today.", "questions": {"blue": {"type": "noul", "instructions": "Is the sky blue?"}}}' | norn ask
 norn ask --direct --file request.json        # without the service: a model server of its own for this one request
@@ -106,7 +106,6 @@ These are the laptop's numbers. The desktop's are measured with `norn bench` (th
 - The first request after an idle minute waits for the model to load.
 - Norn's own share of a request (the two calls to the model server and the JSON) is about 0.3 ms through the service,
   measured against the stand-in server with a release build; everything else is the model.
-- No checksum of the model is recorded in Norn; `norn fetch` points at the publisher's list.
 
 ## Notices
 
