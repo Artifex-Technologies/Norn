@@ -1,0 +1,18 @@
+# Norn's service, a user unit started by norn.socket. It starts llama-server for the first request, stops it after a
+# minute without one and then ends itself, so nothing stays resident; the socket starts it again.
+[Unit]
+Description=Norn: quick decisions about a text
+Requires=norn.socket
+After=norn.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/norn serve
+# the model server is a child in this unit's control group: stopping the unit ends both
+
+# Norn and its model server speak over Unix sockets only: no network socket can be made (nothing can be fetched)
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native

@@ -26,43 +26,88 @@ A request has a text (`state`) and named questions:
   expected level and a confidence.
 
 The prompt layout, the answer tokens ("0" and "1") and how yes/no answers become a choice or a score follow jev
-(see NOTICE). All the questions about one text read it once: the prompts' common start runs through the model once.
+(see NOTICE). All the questions about one text share the start of their prompts, so the model reads the text once.
 
-## The engine and the model
+Norn gives probabilities and decides nothing: thresholds, and what follows from an answer, are the caller's code. The
+request and answer shapes, the limits, the errors and the rules for callers are in [docs/CONTRACTS.md](docs/CONTRACTS.md).
 
-`src/lib.rs` runs the model with Candle on the CPU (`src/llama.rs`: Candle's quantized llama, with the head size read from
-the GGUF, which jevos needs). The model is `jevos-v4-q8_0.gguf` and its `tokenizer.json` from
-[feder-cr/jev](https://huggingface.co/feder-cr/jev), downloaded, never part of this repository.
+## How it runs
+
+`norn` is one small Rust program (its only crates are `serde_json` and `libc`). The model runs in llama.cpp's
+`llama-server` (the package `llama-cpp`), which Norn starts when a request needs it: on the CPU only, offline, on a Unix
+socket in a folder only my account can enter. Each answer is limited to "0" or "1" by a grammar, and P(yes) is read from
+the probabilities the server returns for those two tokens. After a minute without a request Norn stops the server, so
+nothing stays in memory.
+
+The model is `jevos-v4-q8_0.gguf` (about 0.9 GB) from [feder-cr/jev](https://huggingface.co/feder-cr/jev). It is never
+part of this repository and Norn never downloads it: `norn fetch` prints the address, where the file goes
+(`~/.local/share/norn/models/`, or `$NORN_MODEL`) and the `curl` command.
 
 ```sh
-cargo build --release
-target/release/norn-bench MODEL.gguf TOKENIZER.json [REQUESTS.jsonl]   # without a file: the latency case below
-cargo test --release --lib
+norn fetch                                   # where the model is and the command that fetches it
+norn serve                                   # the service on $XDG_RUNTIME_DIR/norn/norn.sock (--socket PATH, --idle SECONDS)
+echo '{"state": "The sky is clear and blue today.", "questions": {"blue": {"type": "noul", "instructions": "Is the sky blue?"}}}' | norn ask
+norn ask --direct --file request.json        # without the service: a model server of its own for this one request
+norn bench                                   # the latency case below: 3 warm-ups, 20 timed runs, the median
+norn bench --requests R.jsonl --answers A.jsonl   # each request timed once and compared with the recorded answer
+```
+
+The service speaks one JSON request per line and one JSON answer per line. As a user unit it is started by its socket
+and ends itself when idle (the units run `/usr/bin/norn`):
+
+```sh
+install -Dm644 packaging/norn.socket packaging/norn.service -t ~/.config/systemd/user/
+systemctl --user enable --now norn.socket
+```
+
+## Build and test
+
+```sh
+cargo build --release                        # target/release/norn
+cargo test                                   # offline: no model and no llama-server needed
+cargo test --lib -- --ignored                # where llama-cpp is installed: its --help lists every flag Norn passes
+```
+
+The tests run the real program against a stand-in for `llama-server` (`examples/standin-llama-server.rs`), which
+answers from a script: a server that dies, hangs or answers nonsense, requests over every limit, the idle stop, the
+socket's permissions, and the start by a passed socket. The stand-in also lets me try the service without the model:
+
+```sh
+echo '{"yes": [["Is the sky blue?", 0.99]]}' > /tmp/script.json
+NORN_LLAMA_SERVER=target/debug/examples/standin-llama-server NORN_MODEL=/tmp/script.json target/debug/norn serve
 ```
 
 ## Measurements (2026-11-21, ThinkPad X1 Yoga Gen 8, i7-1365U, 12 threads)
 
-One request: a text of 177 tokens with three questions (a yes/no, a choice of three, a score of four: eight yes/no prompts),
-median of 20 after 3 warm-up runs.
+One request: a text of 177 tokens with three questions (a yes/no, a choice of three, a score of four, which Norn asks
+as seven yes/no prompts), median of 20 after 3 warm-up runs. This is the request `norn bench` times.
 
 | Engine | Median |
 | --- | --- |
 | jev's own binary (OpenVINO INT8) | 704 ms |
-| llama.cpp's `llama-server` (the same GGUF, the eight prompts in one request, answers limited to "0" or "1") | 325 ms |
-| Norn's Candle engine (8 threads, built for the CPU) | about 4,300 ms |
+| llama.cpp's `llama-server` (the same GGUF, the prompts in one request, answers limited to "0" or "1") | 325 ms |
+| Candle's quantized llama in Rust (8 threads, built for the CPU), Norn's first engine | about 4,300 ms |
+
+Candle was correct but 13 times slower than llama.cpp's server, so it left the tree and `llama-server` is the engine.
 
 Answers against jev's binary on 50 fixed requests (yes/no, choices, scores; the largest difference in each request's
 probabilities): median 0.003, 90th percentile 0.019, 45 of 50 within 0.02, the largest 0.078 (a choice of four). The two
-8-bit formats (OpenVINO INT8 and GGUF q8_0) round differently. Candle and llama.cpp give the same answers on the same GGUF.
+8-bit formats (OpenVINO INT8 and GGUF q8_0) round differently. Candle and llama.cpp gave the same answers on the same GGUF.
 
 Simple checks: "The sky is clear and blue today." gives P(yes) 0.99 for "Is the sky blue?" and 0.03 for "Is it raining?";
 a rough idle with P0301 chooses ignition at 0.94.
 
+These are the laptop's numbers. The desktop's are measured with `norn bench` (the latency case, and
+`--requests`/`--answers` for the comparison with recorded answers).
+
 ## Known limitations
 
-The Candle engine is correct but about six times slower than jev's binary on this laptop; llama.cpp's server answers the
-same requests about twice as fast as jev's binary. There is no service yet: `norn-bench` answers requests from a file.
+- Requests are answered one after another, and a request whose caller stopped waiting is still finished first.
+- The first request after an idle minute waits for the model to load.
+- Norn's own share of a request (the two calls to the model server and the JSON) is about 0.3 ms through the service,
+  measured against the stand-in server with a release build; everything else is the model.
+- No checksum of the model is recorded in Norn; `norn fetch` points at the publisher's list.
 
 ## Notices
 
-The parts ported from jev and Candle keep their MIT notices (NOTICE).
+The parts ported from jev keep their MIT notice (NOTICE).
