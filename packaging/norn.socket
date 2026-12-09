@@ -1,0 +1,12 @@
+# Norn's socket, a user unit: systemd listens, and starts norn.service for the first request.
+# Enable it with: systemctl --user enable --now norn.socket
+[Unit]
+Description=Norn: quick decisions about a text (socket)
+
+[Socket]
+ListenStream=%t/norn/norn.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target
