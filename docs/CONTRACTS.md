@@ -25,13 +25,27 @@ Every caller keeps these rules:
 - **What:** a Unix stream socket at `$XDG_RUNTIME_DIR/norn/norn.sock`, mode 0600, in a folder of mode 0700: only programs
   of the same account reach it. The user unit `norn.socket` holds it and starts `norn.service` (`/usr/bin/norn serve`) for
   the first connection; `norn serve` started by hand makes the socket itself (`--socket PATH` for another place).
+- **One service per socket folder:** `norn serve` that makes its socket first takes an exclusive lock (`flock`) on the
+  socket's folder, and holds it for as long as it runs. A second `norn serve` for a socket in that folder ends at once
+  with 1 and `norn: PATH is taken: another norn serve holds FOLDER`, even when two are started at the same moment; one
+  that finds the socket served (by systemd's unit) ends with `norn: PATH is already served`. At its end a service
+  removes the socket only if it is still the one it bound. Ended by a signal, it removes nothing: the next one replaces
+  a socket nobody answers on.
 - **The exchange:** one request per line (a JSON object, UTF-8, ended by a line feed), one answer per line, in the order
   sent. A connection may carry several requests; a caller normally opens one per request. Blank lines are skipped. A
-  connection on which no whole line arrives within 5 seconds is closed without an answer.
-- **One after another:** requests are answered in the order their connections were made, one at a time. A caller that
-  stops waiting does not stop its request: the next one waits until it is done. Each caller sets its own time limit,
-  and closes its connection as soon as it has read its answer: a connection left open with nothing sent holds the
-  next caller for up to those 5 seconds.
+  connection on which no whole line arrives within 5 seconds (from when it is taken, and again after each answer) is
+  closed without an answer. That wait is the connection's own: while it is silent, the other connections are served.
+  A line that arrives while the model works on another connection's request is read before the wait is checked, so a
+  slow request never costs another caller its connection.
+- **One at a time, in turns:** the model answers one request at a time. Each connection with a whole request waiting
+  gets one answer, in the order the connections were made, before any of them gets a second. Up to 32 connections are
+  served at once; more wait in the socket's queue until one is closed.
+- **A caller that stops waiting:** a request whose caller has closed its connection before the request's turn is not
+  asked at all. Once its turn has come, the request is finished, and only then does the next one start. A caller that
+  only ends its sending (`shutdown` for writing) still gets its answer. Each caller sets its own time limit, and
+  closes its connection as soon as it has read its answer (or given up).
+- **Answers are taken at once:** an answer the connection cannot take without waiting (a caller that sends many
+  requests and reads none of their answers) closes the connection.
 - **Who uses it:** Sarina is the first caller (which tool sets a message needs). The service is meant for Heimdall and
   Icarus as well.
 - **Where:** `src/serve.rs`, `src/paths.rs`, `packaging/norn.socket`, `packaging/norn.service`.
