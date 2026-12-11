@@ -3,7 +3,7 @@
 //! runtime folder, its model, a running Norn) can be reached.
 mod common;
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -203,7 +203,11 @@ fn the_service_answers_on_its_socket_and_stops_the_model_server_when_idle() {
     // a second service on the same socket is refused
     let output = run(norn(&home).arg("serve"), "");
     assert_eq!(output.status.code(), Some(1));
-    assert!(err(&output).ends_with("norn.sock is already served\n"), "{}", err(&output));
+    assert!(
+        err(&output).ends_with(&format!("norn.sock is taken: another norn serve holds {}\n", home.norn_dir().display())),
+        "{}",
+        err(&output)
+    );
 
     // a second after the last request nothing of the model server is left; the service itself stays
     assert!(until(Duration::from_secs(5), || !running(first)), "the model server did not stop");
@@ -229,6 +233,27 @@ fn the_service_answers_on_its_socket_and_stops_the_model_server_when_idle() {
     let folders = home.engine_folders();
     assert_eq!(folders.len(), 1);
     assert!(!folders[0].to_string_lossy().contains(&format!("engine.{}.", service.0.id())), "the dead service's folder is still there");
+}
+
+#[test]
+fn a_second_service_is_refused_even_before_the_first_has_put_its_socket_in_place() {
+    let home = Home::new("twice", sky_script());
+    let socket = home.norn_dir().join("norn.sock");
+    let _first = Started(norn(&home).arg("serve").stderr(Stdio::null()).spawn().expect("norn serve"));
+    assert!(until(Duration::from_secs(10), || socket.exists()), "no socket");
+    // as if the first were still between its look at the path and its socket's move into place (two started at once)
+    std::fs::remove_file(&socket).unwrap();
+    let mut second = Started(norn(&home).arg("serve").stdout(Stdio::null()).stderr(Stdio::piped()).spawn().expect("norn serve"));
+    let mut ended = None;
+    assert!(until(Duration::from_secs(5), || {
+        ended = second.0.try_wait().unwrap();
+        ended.is_some()
+    }));
+    assert_eq!(ended.and_then(|status| status.code()), Some(1));
+    let mut said = String::new();
+    second.0.stderr.take().unwrap().read_to_string(&mut said).unwrap();
+    assert_eq!(said, format!("norn: {} is taken: another norn serve holds {}\n", socket.display(), home.norn_dir().display()));
+    assert!(!socket.exists(), "the refused one put nothing in place");
 }
 
 #[test]

@@ -106,7 +106,8 @@ These are the laptop's numbers. The desktop's are measured with `norn bench` (th
 
 ## Known limitations
 
-- Requests are answered one after another, and a request whose caller stopped waiting is still finished first.
+- The model answers one request at a time (the connections take turns). A request whose caller closed its connection
+  before its turn is skipped; one the model has started on is finished, even when its caller stopped waiting.
 - The first request after an idle minute waits for the model to load.
 - Norn's own share of a request (the two calls to the model server and the JSON) is about 0.3 ms through the service,
   measured against the stand-in server with a release build; everything else is the model.
