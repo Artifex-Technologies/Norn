@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="Norn icon"></p>
+
 # Norn
 
 [![License](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
